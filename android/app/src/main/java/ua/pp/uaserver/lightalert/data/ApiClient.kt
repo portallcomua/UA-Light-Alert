@@ -65,12 +65,13 @@ class ApiClient(private val context: Context, private val prefs: PrefsStore) {
         }
     }
 
-    fun trackAd(type: String, region: String, group: String) {
+    fun trackAd(type: String, region: String, group: String, blockId: Int = 0) {
         try {
             val payload = JSONObject().apply {
                 put("type", type)
                 put("region", region)
                 put("group", group)
+                put("block_id", blockId)
             }.toString()
             httpPostJson("${BuildConfig.SITE_BASE_URL}/wp-json/ua-light-alert/v1/ads/track", payload)
         } catch (_: Exception) {
@@ -98,14 +99,48 @@ class ApiClient(private val context: Context, private val prefs: PrefsStore) {
 
     fun fetchRegionScheduleJson(region: String): String {
         val encoded = URLEncoder.encode(region, "UTF-8")
-        val url = "https://raw.githubusercontent.com/Baskerville42/outage-data-ua/main/data/$encoded.json"
-        return try {
-            val raw = httpGet(url)
-            prefs.saveScheduleJson(region, raw)
-            raw
-        } catch (_: Exception) {
-            prefs.getScheduleJson(region)
+        val candidates = linkedSetOf<String>()
+
+        val configDataUrl = getCachedSiteConfig().regions
+            .firstOrNull { it.id == region }
+            ?.dataUrl
+            .orEmpty()
+            .trim()
+        if (configDataUrl.isNotBlank()) {
+            candidates.add(configDataUrl)
         }
+
+        when (region) {
+            "kyiv", "kyiv-region", "odesa", "dnipro" -> {
+                candidates.add("https://raw.githubusercontent.com/uapowerguardkit/outage-data-ua/main/data/$encoded.json")
+            }
+            "lviv" -> {
+                candidates.add("https://raw.githubusercontent.com/yaroslav2901/OE_OUTAGE_DATA/main/data/Lvivoblenerho.json")
+                candidates.add("https://raw.githubusercontent.com/uapowerguardkit/outage-data-ua/main/data/lviv.json")
+            }
+            "kharkiv" -> {
+                candidates.add("https://raw.githubusercontent.com/yaroslav2901/OE_OUTAGE_DATA/main/data/Kharkivoblenerho.json")
+                candidates.add("https://raw.githubusercontent.com/uapowerguardkit/outage-data-ua/main/data/kharkiv.json")
+            }
+            else -> {
+                candidates.add("https://raw.githubusercontent.com/uapowerguardkit/outage-data-ua/main/data/$encoded.json")
+            }
+        }
+
+        candidates.add("${BuildConfig.SITE_BASE_URL}/wp-json/ua-light-alert/v1/schedule?region=$encoded")
+
+        for (url in candidates) {
+            try {
+                val raw = httpGet(url)
+                val (groupsObj, _) = getLatestGroupsObject(raw)
+                if (groupsObj != null && groupsObj.length() > 0) {
+                    prefs.saveScheduleJson(region, raw)
+                    return raw
+                }
+            } catch (_: Exception) {
+            }
+        }
+        return prefs.getScheduleJson(region)
     }
 
     fun getCachedAudioFile(remoteUrl: String, prefix: String): File? {
@@ -161,8 +196,9 @@ class ApiClient(private val context: Context, private val prefs: PrefsStore) {
                 val item = regionsJson.optJSONObject(i) ?: continue
                 val id = item.optString("id")
                 val name = item.optString("name")
+                val dataUrl = item.optString("data_url", "")
                 if (id.isNotBlank() && name.isNotBlank()) {
-                    regions.add(RegionItem(id, name))
+                    regions.add(RegionItem(id, name, dataUrl))
                 }
             }
         }
@@ -199,16 +235,35 @@ class ApiClient(private val context: Context, private val prefs: PrefsStore) {
             status = p.optString("status", "free"),
             trialDaysTotal = p.optInt("trial_days_total", 30),
             trialDaysLeft = p.optInt("trial_days_left", 30),
-            priceLabel = p.optString("price_label", "100 грн (один раз)"),
+            priceLabel = p.optString("price_label", "PRO-доступ"),
             paymentUrl = p.optString("payment_url", ""),
+            privatUrl = p.optString("privat_url", ""),
             paymentNote = p.optString("payment_note", ""),
             licenseCode = p.optString("license_code", "")
         )
 
+        val defaultScheduleUrl = root.optString("schedule_url", "${BuildConfig.SITE_BASE_URL}/svitlo/")
+        val sh = root.optJSONObject("share") ?: JSONObject()
+        val shareConfig = ShareConfig(
+            url = sh.optString("url", defaultScheduleUrl).ifBlank { defaultScheduleUrl },
+            title = sh.optString("title", "Графік відключень світла та звукові сповіщення")
+                .ifBlank { "Графік відключень світла та звукові сповіщення" },
+            siteName = sh.optString("site_name", "Графік світла")
+                .ifBlank { "Графік світла" },
+            description = sh.optString(
+                "description",
+                "Актуальний графік відключень електроенергії, зворотний таймер та голосові й звукові сповіщення про зміни."
+            ).ifBlank {
+                "Актуальний графік відключень електроенергії, зворотний таймер та голосові й звукові сповіщення про зміни."
+            },
+            imageUrl = sh.optString("image_url", "")
+        )
+
         return SiteConfig(
-            pluginVersion = root.optString("plugin_version", "4.9.0"),
+            pluginVersion = root.optString("plugin_version", "4.9.3"),
             siteName = "Графік відключень",
-            scheduleUrl = root.optString("schedule_url", "${BuildConfig.SITE_BASE_URL}/svitlo/"),
+            scheduleUrl = defaultScheduleUrl,
+            share = shareConfig,
             regions = if (regions.isNotEmpty()) regions else SiteConfig.defaultRegions(),
             settings = settings,
             pro = pro
@@ -263,6 +318,7 @@ class ApiClient(private val context: Context, private val prefs: PrefsStore) {
             if (imageUrl.isNotBlank() || text.isNotBlank() || altText.isNotBlank()) {
                 result.add(
                     AdItem(
+                        blockId = obj.optInt("block_id", 0),
                         name = obj.optString("name", ""),
                         text = text,
                         imageUrl = imageUrl,
@@ -283,8 +339,11 @@ class ApiClient(private val context: Context, private val prefs: PrefsStore) {
             setRequestProperty("Accept", "application/json")
         }
         return try {
-            val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
-            stream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                throw IllegalStateException("HTTP $code")
+            }
+            conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
         } finally {
             conn.disconnect()
         }

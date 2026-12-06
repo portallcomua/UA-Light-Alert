@@ -257,17 +257,24 @@ final class UA_Light_Alert_Push {
         if (is_array($cached)) {
             return $cached;
         }
-        $url = 'https://raw.githubusercontent.com/Baskerville42/outage-data-ua/main/data/' . rawurlencode($region) . '.json';
-        $response = wp_remote_get($url, ['timeout' => 12, 'headers' => ['User-Agent' => 'UA-Light-Alert']]);
-        if (is_wp_error($response) || 200 !== (int) wp_remote_retrieve_response_code($response)) {
-            return false;
+
+        $urls = class_exists('UA_Light_Alert_Mobile_API')
+            ? UA_Light_Alert_Mobile_API::get_region_data_urls($region)
+            : ['https://raw.githubusercontent.com/uapowerguardkit/outage-data-ua/main/data/' . rawurlencode($region) . '.json'];
+
+        foreach ($urls as $url) {
+            $response = wp_remote_get($url, ['timeout' => 12, 'headers' => ['User-Agent' => 'UA-Light-Alert']]);
+            if (is_wp_error($response) || 200 !== (int) wp_remote_retrieve_response_code($response)) {
+                continue;
+            }
+            $data = json_decode(wp_remote_retrieve_body($response), true);
+            if (is_array($data) && !empty($data['fact']['data']) && is_array($data['fact']['data'])) {
+                set_transient($cacheKey, $data, 45);
+                return $data;
+            }
         }
-        $data = json_decode(wp_remote_retrieve_body($response), true);
-        if (!is_array($data)) {
-            return false;
-        }
-        set_transient($cacheKey, $data, 45);
-        return $data;
+
+        return false;
     }
 
     private function latest_groups($data) {

@@ -97,13 +97,13 @@
                         android:layout_height="wrap_content"
                         android:layout_marginEnd="8dp"
                         android:layout_weight="1"
-                        android:hint="Ключ активації">
+                        android:hint="Email оплати або ключ ліцензії">
 
                         <com.google.android.material.textfield.TextInputEditText
                             android:id="@+id/etLicenseCode"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:inputType="textCapCharacters" />
+                            android:inputType="textEmailAddress" />
                     </com.google.android.material.textfield.TextInputLayout>
 
                     <com.google.android.material.button.MaterialButton
@@ -112,7 +112,7 @@
                         android:layout_height="wrap_content"
                         android:minHeight="52dp"
                         android:backgroundTint="@color/brand_orange"
-                        android:text="Активувати"
+                        android:text="Перевірити"
                         android:textColor="@android:color/white" />
                 </LinearLayout>
 
@@ -123,7 +123,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
                     android:minHeight="44dp"
-                    android:text="Сплатити 100 грн"
+                    android:text="Оплатити PRO"
                     android:visibility="gone" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
@@ -196,7 +196,7 @@
                     android:id="@+id/tvAppVersionInfo"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="Версія додатка: v. 4.9.0"
+                    android:text="Версія додатка: v. 4.9.3"
                     android:textColor="@color/ink_primary"
                     android:textSize="14sp"
                     android:textStyle="bold" />

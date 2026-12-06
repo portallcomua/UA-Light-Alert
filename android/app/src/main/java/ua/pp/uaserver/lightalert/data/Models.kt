@@ -2,7 +2,8 @@ package ua.pp.uaserver.lightalert.data
 
 data class RegionItem(
     val id: String,
-    val name: String
+    val name: String,
+    val dataUrl: String = ""
 )
 
 data class SiteAlertSettings(
@@ -29,16 +30,26 @@ data class ProStatus(
     val status: String = "free", // "free" | "trial" | "licensed" | "expired"
     val trialDaysTotal: Int = 30,
     val trialDaysLeft: Int = 30,
-    val priceLabel: String = "100 грн (один раз)",
+    val priceLabel: String = "PRO-доступ",
     val paymentUrl: String = "",
+    val privatUrl: String = "",
     val paymentNote: String = "",
     val licenseCode: String = ""
 )
 
+data class ShareConfig(
+    val url: String = "https://uaserver.pp.ua/svitlo/",
+    val title: String = "Графік відключень світла та звукові сповіщення",
+    val siteName: String = "Графік світла",
+    val description: String = "Актуальний графік відключень електроенергії, зворотний таймер та голосові й звукові сповіщення про зміни.",
+    val imageUrl: String = ""
+)
+
 data class SiteConfig(
-    val pluginVersion: String = "4.9.0",
+    val pluginVersion: String = "4.9.3",
     val siteName: String = "Графік відключень",
     val scheduleUrl: String = "https://uaserver.pp.ua/svitlo/",
+    val share: ShareConfig = ShareConfig(),
     val regions: List<RegionItem> = defaultRegions(),
     val settings: SiteAlertSettings = SiteAlertSettings(),
     val pro: ProStatus = ProStatus()
@@ -56,6 +67,7 @@ data class SiteConfig(
 }
 
 data class AdItem(
+    val blockId: Int = 0,
     val name: String,
     val text: String,
     val imageUrl: String,

@@ -13,8 +13,8 @@ android {
         applicationId = "ua.pp.uaserver.lightalert"
         minSdk = 26
         targetSdk = 35
-        versionCode = 490
-        versionName = "4.9.0"
+        versionCode = 493
+        versionName = "4.9.3"
 
         buildConfigField("String", "SITE_BASE_URL", "\"https://uaserver.pp.ua\"")
         buildConfigField("String", "GITHUB_REPO", "\"portallcomua/UA-Light-Alert\"")

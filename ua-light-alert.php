@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name: UA Light Alert
- * Description: Графіки відключень, CRM рекламодавців та сповіщення про зміни електропостачання.
- * Version: 4.9.0
+ * Description: Графіки відключень та сповіщення про зміни електропостачання (реклама і монетизація через UA Project Manager).
+ * Version: 4.9.3
  * Plugin URI: https://uaserver.pp.ua/svitlo/
  * Update URI: https://github.com/portallcomua/UA-Light-Alert
  * Author: UAServer
@@ -19,7 +19,6 @@ require_once plugin_dir_path(__FILE__) . 'includes/class-ua-light-alert-mobile-a
 
 final class UA_Light_Alert {
 
-    private $option_key = 'ua_light_ads';
     private $settings_key = 'ua_light_settings';
 
     public function __construct() {
@@ -31,7 +30,21 @@ final class UA_Light_Alert {
         add_filter('plugin_action_links_' . plugin_basename(__FILE__), [$this, 'add_plugin_action_links']);
         add_action('admin_init', [$this, 'handle_admin_actions']);
         add_action('wp_head', [$this, 'print_pwa_manifest']);
+        add_action('wp_head', [$this, 'print_social_meta'], 20);
         add_action('template_redirect', [$this, 'serve_pwa_resources']);
+
+        // Override Yoast SEO / OpenGraph tags on the schedule/share page so social cards never fall back to host branding.
+        add_filter('wpseo_title', [$this, 'filter_wpseo_title'], 99);
+        add_filter('wpseo_metadesc', [$this, 'filter_wpseo_description'], 99);
+        add_filter('wpseo_opengraph_title', [$this, 'filter_wpseo_title'], 99);
+        add_filter('wpseo_opengraph_desc', [$this, 'filter_wpseo_description'], 99);
+        add_filter('wpseo_opengraph_site_name', [$this, 'filter_wpseo_site_name'], 99);
+        add_filter('wpseo_opengraph_url', [$this, 'filter_wpseo_url'], 99);
+        add_filter('wpseo_opengraph_image', [$this, 'filter_wpseo_image'], 99);
+        add_filter('wpseo_add_opengraph_images', [$this, 'add_wpseo_opengraph_images'], 99);
+        add_filter('wpseo_twitter_title', [$this, 'filter_wpseo_title'], 99);
+        add_filter('wpseo_twitter_description', [$this, 'filter_wpseo_description'], 99);
+        add_filter('wpseo_twitter_image', [$this, 'filter_wpseo_image'], 99);
 
         add_action('wp_ajax_ua_track_ad', [$this, 'track_ad_click']);
         add_action('wp_ajax_nopriv_ua_track_ad', [$this, 'track_ad_click']);
@@ -49,7 +62,7 @@ final class UA_Light_Alert {
                 require_once ABSPATH . 'wp-includes/functions.php';
             }
             $data = get_file_data(__FILE__, ['Version' => 'Version']);
-            $version = !empty($data['Version']) ? $data['Version'] : '4.9.0';
+            $version = !empty($data['Version']) ? $data['Version'] : '4.9.3';
         }
         return $version;
     }
@@ -156,24 +169,29 @@ final class UA_Light_Alert {
 
     private function default_settings() {
         return [
-            'notice_minutes' => 5,
-            'alert_mode'     => 'both',
-            'sound_url'      => '',
-            'sound_off_url'  => '',
-            'sound_on_url'   => '',
-            'voice_enabled'  => 1,
-            'voice_gender'   => 'female',
-            'voice_name'     => '',
-            'voice_lang'     => '',
-            'voice_rate'     => 0.95,
-            'voice_pitch'    => 1.0,
-            'voice_text_off' => 'Увага! За графіком очікується відключення електроенергії.',
-            'voice_text_on'  => 'Увага! За графіком очікується відновлення електропостачання.',
-            'voice_volume'   => 80,
-            'sound_volume'   => 80,
-            'alert_repeat'   => 0,
-            'quiet_start'    => '',
-            'quiet_end'      => '',
+            'notice_minutes'    => 5,
+            'alert_mode'        => 'both',
+            'sound_url'         => '',
+            'sound_off_url'     => '',
+            'sound_on_url'      => '',
+            'voice_enabled'     => 1,
+            'voice_gender'      => 'female',
+            'voice_name'        => '',
+            'voice_lang'        => '',
+            'voice_rate'        => 0.95,
+            'voice_pitch'       => 1.0,
+            'voice_text_off'    => 'Увага! За графіком очікується відключення електроенергії.',
+            'voice_text_on'     => 'Увага! За графіком очікується відновлення електропостачання.',
+            'voice_volume'      => 80,
+            'sound_volume'      => 80,
+            'alert_repeat'      => 0,
+            'quiet_start'       => '',
+            'quiet_end'         => '',
+            'share_url'         => '',
+            'share_title'       => 'Графік відключень світла та звукові сповіщення',
+            'share_site_name'   => 'Графік відключень',
+            'share_description' => 'Актуальний графік відключень електроенергії, зворотний таймер та голосові й звукові сповіщення про зміни.',
+            'share_image_url'   => '',
         ];
     }
 
@@ -198,6 +216,139 @@ final class UA_Light_Alert {
         $settings['voice_rate'] = max(0.7, min(1.3, (float) $settings['voice_rate']));
         $settings['voice_pitch'] = max(0.8, min(1.2, (float) $settings['voice_pitch']));
         return $settings;
+    }
+
+    public static function get_effective_share_config() {
+        $raw = get_option('ua_light_settings', []);
+        $raw = is_array($raw) ? $raw : [];
+        $schedule_page = get_page_by_path('svitlo');
+        $default_url = $schedule_page
+            ? get_permalink($schedule_page)
+            : (get_option('ua_light_schedule_page_url', '') ?: home_url('/'));
+
+        $url = !empty($raw['share_url']) ? trim((string) $raw['share_url']) : $default_url;
+        $title = !empty($raw['share_title'])
+            ? trim((string) $raw['share_title'])
+            : 'Графік відключень світла та звукові сповіщення';
+        $site_name = !empty($raw['share_site_name'])
+            ? trim((string) $raw['share_site_name'])
+            : 'Графік відключень';
+        $description = !empty($raw['share_description'])
+            ? trim((string) $raw['share_description'])
+            : 'Актуальний графік відключень електроенергії, зворотний таймер та голосові й звукові сповіщення про зміни.';
+        $image_url = !empty($raw['share_image_url'])
+            ? trim((string) $raw['share_image_url'])
+            : plugin_dir_url(__FILE__) . 'assets/icons/ua-light-alert-icon-512.png';
+
+        return [
+            'url'         => $url,
+            'title'       => $title,
+            'site_name'   => $site_name,
+            'description' => $description,
+            'image_url'   => $image_url,
+        ];
+    }
+
+    private function is_schedule_or_share_page() {
+        if (is_admin() || !is_singular()) {
+            return false;
+        }
+        global $post;
+        if (!$post) {
+            return false;
+        }
+        if ($post->post_name === 'svitlo') {
+            return true;
+        }
+        if (has_shortcode((string) $post->post_content, 'ua_light_schedule')
+            || has_shortcode((string) $post->post_content, 'grafik_svitla')) {
+            return true;
+        }
+        $elementor_data = get_post_meta($post->ID, '_elementor_data', true);
+        if (is_string($elementor_data)
+            && (strpos($elementor_data, 'ua_light_schedule') !== false || strpos($elementor_data, 'grafik_svitla') !== false)) {
+            return true;
+        }
+        $share = self::get_effective_share_config();
+        $current_url = untrailingslashit((string) get_permalink($post));
+        $share_url = untrailingslashit((string) $share['url']);
+        return $share_url !== '' && $current_url !== '' && strcasecmp($share_url, $current_url) === 0;
+    }
+
+    public function filter_wpseo_title($value) {
+        if (!$this->is_schedule_or_share_page()) {
+            return $value;
+        }
+        return self::get_effective_share_config()['title'];
+    }
+
+    public function filter_wpseo_description($value) {
+        if (!$this->is_schedule_or_share_page()) {
+            return $value;
+        }
+        return self::get_effective_share_config()['description'];
+    }
+
+    public function filter_wpseo_site_name($value) {
+        if (!$this->is_schedule_or_share_page()) {
+            return $value;
+        }
+        return self::get_effective_share_config()['site_name'];
+    }
+
+    public function filter_wpseo_url($value) {
+        if (!$this->is_schedule_or_share_page()) {
+            return $value;
+        }
+        return get_permalink() ?: $value;
+    }
+
+    public function filter_wpseo_image($value) {
+        if (!$this->is_schedule_or_share_page()) {
+            return $value;
+        }
+        $img = self::get_effective_share_config()['image_url'];
+        return $img !== '' ? $img : $value;
+    }
+
+    public function add_wpseo_opengraph_images($image_container) {
+        if (!$this->is_schedule_or_share_page() || !is_object($image_container)) {
+            return;
+        }
+        $img = self::get_effective_share_config()['image_url'];
+        if ($img === '') {
+            return;
+        }
+        if (method_exists($image_container, 'add_image')) {
+            $image_container->add_image(['url' => $img]);
+        } elseif (method_exists($image_container, 'add_image_by_url')) {
+            $image_container->add_image_by_url($img);
+        }
+    }
+
+    public function print_social_meta() {
+        if (!$this->is_schedule_or_share_page()) {
+            return;
+        }
+        // When Yoast SEO or Rank Math is active, their filters above already render og:* cleanly without duplicates.
+        if (defined('WPSEO_VERSION') || defined('RANK_MATH_VERSION')) {
+            return;
+        }
+        $share = self::get_effective_share_config();
+        $page_url = get_permalink() ?: $share['url'];
+        echo '<meta name="description" content="' . esc_attr($share['description']) . '">' . "\n";
+        echo '<meta property="og:type" content="website">' . "\n";
+        echo '<meta property="og:site_name" content="' . esc_attr($share['site_name']) . '">' . "\n";
+        echo '<meta property="og:title" content="' . esc_attr($share['title']) . '">' . "\n";
+        echo '<meta property="og:description" content="' . esc_attr($share['description']) . '">' . "\n";
+        echo '<meta property="og:url" content="' . esc_url($page_url) . '">' . "\n";
+        if ($share['image_url'] !== '') {
+            echo '<meta property="og:image" content="' . esc_url($share['image_url']) . '">' . "\n";
+            echo '<meta name="twitter:image" content="' . esc_url($share['image_url']) . '">' . "\n";
+        }
+        echo '<meta name="twitter:card" content="summary_large_image">' . "\n";
+        echo '<meta name="twitter:title" content="' . esc_attr($share['title']) . '">' . "\n";
+        echo '<meta name="twitter:description" content="' . esc_attr($share['description']) . '">' . "\n";
     }
 
     public function ajax_upload_voice_audio() {
@@ -551,24 +702,37 @@ JS;
             $quiet_end = sanitize_text_field(wp_unslash($_POST['quiet_end'] ?? ''));
             if (!preg_match('/^(?:[01]\d|2[0-3]):[0-5]\d$/', $quiet_start)) $quiet_start = '';
             if (!preg_match('/^(?:[01]\d|2[0-3]):[0-5]\d$/', $quiet_end)) $quiet_end = '';
+            $share_url = esc_url_raw(trim((string) wp_unslash($_POST['share_url'] ?? '')));
+            $share_title = sanitize_text_field(wp_unslash($_POST['share_title'] ?? ''));
+            $share_site_name = sanitize_text_field(wp_unslash($_POST['share_site_name'] ?? ''));
+            $share_description = sanitize_textarea_field(wp_unslash($_POST['share_description'] ?? ''));
+            $share_image_url = esc_url_raw(trim((string) wp_unslash($_POST['share_image_url'] ?? '')));
+            if ($share_title === '') $share_title = $this->default_settings()['share_title'];
+            if ($share_site_name === '') $share_site_name = $this->default_settings()['share_site_name'];
+            if ($share_description === '') $share_description = $this->default_settings()['share_description'];
             $settings = [
-                'notice_minutes' => $notice_minutes,
-                'alert_mode'     => $alert_mode,
-                'sound_off_url'  => esc_url_raw(wp_unslash($_POST['sound_off_url'] ?? '')),
-                'sound_on_url'   => esc_url_raw(wp_unslash($_POST['sound_on_url'] ?? '')),
-                'voice_enabled'  => ($alert_mode !== 'audio') ? 1 : 0,
-                'voice_gender'   => $voice_gender,
-                'voice_name'     => $voice_name,
-                'voice_lang'     => $voice_lang,
-                'voice_rate'     => $voice_rate,
-                'voice_pitch'    => $voice_pitch,
-                'voice_text_off' => $voice_text_off,
-                'voice_text_on'  => $voice_text_on,
-                'voice_volume'   => $voice_volume,
-                'sound_volume'   => $sound_volume,
-                'alert_repeat'   => $alert_repeat,
-                'quiet_start'    => $quiet_start,
-                'quiet_end'      => $quiet_end,
+                'notice_minutes'    => $notice_minutes,
+                'alert_mode'        => $alert_mode,
+                'sound_off_url'     => esc_url_raw(wp_unslash($_POST['sound_off_url'] ?? '')),
+                'sound_on_url'      => esc_url_raw(wp_unslash($_POST['sound_on_url'] ?? '')),
+                'voice_enabled'     => ($alert_mode !== 'audio') ? 1 : 0,
+                'voice_gender'      => $voice_gender,
+                'voice_name'        => $voice_name,
+                'voice_lang'        => $voice_lang,
+                'voice_rate'        => $voice_rate,
+                'voice_pitch'       => $voice_pitch,
+                'voice_text_off'    => $voice_text_off,
+                'voice_text_on'     => $voice_text_on,
+                'voice_volume'      => $voice_volume,
+                'sound_volume'      => $sound_volume,
+                'alert_repeat'      => $alert_repeat,
+                'quiet_start'       => $quiet_start,
+                'quiet_end'         => $quiet_end,
+                'share_url'         => $share_url,
+                'share_title'       => $share_title,
+                'share_site_name'   => $share_site_name,
+                'share_description' => $share_description,
+                'share_image_url'   => $share_image_url,
             ];
 
             update_option($this->settings_key, $settings);
@@ -576,79 +740,16 @@ JS;
             wp_safe_redirect(admin_url('admin.php?page=ua-light-alert&msg=settings_saved'));
             exit;
         }
-
-        if (isset($_POST['ua_save_ad'])) {
-            check_admin_referer('ua_save_ad_action');
-
-            $ads = get_option($this->option_key, []);
-            if (!is_array($ads)) {
-                $ads = [];
-            }
-
-            $ad_id = isset($_POST['ad_id']) ? absint($_POST['ad_id']) : -1;
-
-            $ad_data = [
-                'name'         => sanitize_text_field(wp_unslash($_POST['ad_name'] ?? '')),
-                'email'        => sanitize_email(wp_unslash($_POST['ad_email'] ?? '')),
-                'contacts'     => sanitize_textarea_field(wp_unslash($_POST['ad_contacts'] ?? '')),
-                'region'       => sanitize_text_field(wp_unslash($_POST['ad_region'] ?? '')),
-                'group'        => sanitize_text_field(wp_unslash($_POST['ad_group'] ?? '')),
-                'html'         => wp_kses_post(wp_unslash($_POST['ad_html'] ?? '')),
-                'cost'         => sanitize_text_field(wp_unslash($_POST['ad_cost'] ?? '')),
-                'period_start' => sanitize_text_field(wp_unslash($_POST['ad_period_start'] ?? '')),
-                'period_end'   => sanitize_text_field(wp_unslash($_POST['ad_period_end'] ?? '')),
-                'payment_info' => sanitize_textarea_field(wp_unslash($_POST['ad_payment_info'] ?? '')),
-            ];
-
-            if ($ad_id >= 0 && isset($ads[$ad_id])) {
-                $ad_data['impressions'] = absint($ads[$ad_id]['impressions'] ?? 0);
-                $ad_data['clicks'] = absint($ads[$ad_id]['clicks'] ?? 0);
-                $ads[$ad_id] = $ad_data;
-            } else {
-                $ad_data['impressions'] = 0;
-                $ad_data['clicks'] = 0;
-                $ads[] = $ad_data;
-            }
-
-            update_option($this->option_key, $ads);
-
-            wp_safe_redirect(admin_url('admin.php?page=ua-light-alert&msg=saved'));
-            exit;
-        }
-
-        if (isset($_GET['delete_ad'], $_GET['_wpnonce'])) {
-            $index = absint($_GET['delete_ad']);
-
-            if (wp_verify_nonce(sanitize_text_field(wp_unslash($_GET['_wpnonce'])), 'ua_delete_ad')) {
-                $ads = get_option($this->option_key, []);
-
-                if (is_array($ads) && isset($ads[$index])) {
-                    unset($ads[$index]);
-                    update_option($this->option_key, array_values($ads));
-                }
-
-                wp_safe_redirect(admin_url('admin.php?page=ua-light-alert&msg=deleted'));
-                exit;
-            }
-        }
     }
 
     public function render_admin_page() {
         wp_enqueue_media();
         $push_count = UA_Light_Alert_Push::get_subscription_count();
         $cron_status = UA_Light_Alert_Push::get_cron_status();
-        $ads = get_option($this->option_key, []);
-        if (!is_array($ads)) {
-            $ads = [];
-        }
-
         $settings = $this->get_settings();
-
-        $edit_id = isset($_GET['edit_ad']) ? absint($_GET['edit_ad']) : -1;
-        $edit_ad = ($edit_id >= 0 && isset($ads[$edit_id])) ? $ads[$edit_id] : null;
         ?>
         <div class="wrap">
-            <h1>Графік відключень v. <?php echo esc_html(self::get_plugin_version()); ?> — Налаштування та рекламодавці</h1>
+            <h1>Графік відключень v. <?php echo esc_html(self::get_plugin_version()); ?> — Налаштування</h1>
             <div class="notice notice-info">
                 <p><strong>Фонові сповіщення:</strong> активних push-підписок — <?php echo absint($push_count); ?>.
                 Плагін сам створює щохвилинне завдання WordPress — окремо налаштовувати його в адмінці не потрібно.</p>
@@ -810,6 +911,61 @@ JS;
                         <td><label>З <input type="time" name="quiet_start" value="<?php echo esc_attr($settings['quiet_start']); ?>"></label> <label>до <input type="time" name="quiet_end" value="<?php echo esc_attr($settings['quiet_end']); ?>"></label><p class="description">У цей проміжок плагін не відтворює звуки, голос і не показує активні сповіщення. Залиште обидва поля порожніми, щоб вимкнути тихі години. Працює і через північ.</p></td>
                     </tr>
                     </table>
+
+                    <hr style="margin:24px 0;">
+                    <h2>📣 Поділитися у соцмережах (текст, картинка, посилання)</h2>
+                    <p class="description">Ці поля керують тим, як виглядатиме посилання при натисканні «Поділитися» у Facebook, Telegram, Viber, Email (і на сайті, і в Android-додатку), без згадки назви хостингу в картці.</p>
+                    <table class="form-table">
+                        <tr>
+                            <th scope="row">Посилання для поширення</th>
+                            <td>
+                                <?php $effective_share = self::get_effective_share_config(); ?>
+                                <input type="url" id="ua-light-share-url" name="share_url" class="regular-text"
+                                    value="<?php echo esc_attr($settings['share_url']); ?>"
+                                    placeholder="<?php echo esc_attr($effective_share['url']); ?>">
+                                <p class="description">Вкажіть сторінку з описом додатка/графіка (наприклад <code>https://uaserver.pp.ua/svitlo/</code> або окрему промо-сторінку). Якщо порожньо — береться поточна сторінка графіка.</p>
+                            </td>
+                        </tr>
+                        <tr>
+                            <th scope="row">Заголовок картки (og:title)</th>
+                            <td>
+                                <input type="text" name="share_title" class="large-text"
+                                    value="<?php echo esc_attr($settings['share_title']); ?>">
+                                <p class="description">Показується жирним у прев’ю Facebook/Telegram і темою в Email (замінює текст сайту/хостингу).</p>
+                            </td>
+                        </tr>
+                        <tr>
+                            <th scope="row">Назва сервісу (og:site_name)</th>
+                            <td>
+                                <input type="text" name="share_site_name" class="regular-text"
+                                    value="<?php echo esc_attr($settings['share_site_name']); ?>">
+                            </td>
+                        </tr>
+                        <tr>
+                            <th scope="row">Опис / текст повідомлення</th>
+                            <td>
+                                <textarea name="share_description" rows="3" class="large-text"><?php echo esc_textarea($settings['share_description']); ?></textarea>
+                                <p class="description">Підставляється в <code>og:description</code> та як готовий текст у Telegram, Viber і Email.</p>
+                            </td>
+                        </tr>
+                        <tr>
+                            <th scope="row">Картинка прев’ю (og:image)</th>
+                            <td>
+                                <input type="url" id="ua-light-share-image" name="share_image_url" class="regular-text"
+                                    value="<?php echo esc_attr($settings['share_image_url']); ?>"
+                                    placeholder="https://example.com/share-banner.png">
+                                <button type="button" class="button ua-light-select-image" data-target="ua-light-share-image">🖼 Обрати / завантажити картинку</button>
+                                <button type="button" class="button ua-light-clear-image" data-target="ua-light-share-image">Очистити</button>
+                                <div style="margin-top:8px;">
+                                    <img id="ua-light-share-image-preview" src="<?php echo esc_url($effective_share['image_url']); ?>" alt="" style="max-width:260px;max-height:140px;border:1px solid #ccd0d4;border-radius:6px;display:<?php echo $effective_share['image_url'] !== '' ? 'block' : 'none'; ?>;">
+                                </div>
+                                <p class="description">Рекомендований розмір для Facebook/Telegram — 1200×630 px. Якщо порожньо — використовується іконка додатка. Після зміни картинки або тексту натисніть
+                                    <a href="<?php echo esc_url('https://developers.facebook.com/tools/debug/?q=' . rawurlencode($effective_share['url'])); ?>" target="_blank" rel="noopener noreferrer">Facebook Sharing Debugger (Scrape Again)</a>, щоб Facebook скинув старий кеш прев’ю.
+                                </p>
+                            </td>
+                        </tr>
+                    </table>
+
                     <script>
                     jQuery(function($) {
                         <?php echo $this->get_speech_helper_js(); ?>
@@ -839,6 +995,32 @@ JS;
                                 if (item.url) target.val(item.url);
                             });
                             frame.open();
+                        });
+
+                        $('.ua-light-select-image').on('click', function(e) {
+                            e.preventDefault();
+                            var target = $('#' + $(this).data('target'));
+                            var preview = $('#ua-light-share-image-preview');
+                            var frame = wp.media({
+                                title: 'Оберіть або завантажте картинку для поширення (Facebook / Telegram)',
+                                button: { text: 'Використати цю картинку' },
+                                library: { type: 'image' },
+                                multiple: false
+                            });
+                            frame.on('select', function() {
+                                var item = frame.state().get('selection').first().toJSON();
+                                if (item.url) {
+                                    target.val(item.url);
+                                    preview.attr('src', item.url).show();
+                                }
+                            });
+                            frame.open();
+                        });
+
+                        $('.ua-light-clear-image').on('click', function(e) {
+                            e.preventDefault();
+                            $('#' + $(this).data('target')).val('');
+                            $('#ua-light-share-image-preview').hide().attr('src', '');
                         });
 
                         function encodeWavFromFloat32(samples, sampleRate) {
@@ -1114,172 +1296,6 @@ JS;
             </div>
 
             <?php UA_Light_Alert_Mobile_API::render_admin_section(); ?>
-
-            <div style="display:flex;gap:20px;align-items:flex-start;flex-wrap:wrap;">
-                <div style="flex:1;min-width:300px;background:#fff;padding:20px;border:1px solid #ccd0d4;">
-                    <h2><?php echo $edit_ad ? 'Редагувати клієнта' : 'Додати нового клієнта'; ?></h2>
-
-                    <form method="post">
-                        <?php wp_nonce_field('ua_save_ad_action'); ?>
-
-                        <?php if ($edit_ad) : ?>
-                            <input type="hidden" name="ad_id" value="<?php echo esc_attr($edit_id); ?>">
-                        <?php endif; ?>
-
-                        <table class="form-table">
-                            <tr>
-                                <th scope="row">Назва компанії</th>
-                                <td>
-                                    <input type="text" name="ad_name" required class="regular-text"
-                                        value="<?php echo esc_attr($edit_ad['name'] ?? ''); ?>">
-                                </td>
-                            </tr>
-
-                            <tr>
-                                <th scope="row">Email</th>
-                                <td>
-                                    <input type="email" name="ad_email" class="regular-text"
-                                        value="<?php echo esc_attr($edit_ad['email'] ?? ''); ?>">
-                                </td>
-                            </tr>
-
-                            <tr>
-                                <th scope="row">Контакти</th>
-                                <td>
-                                    <textarea name="ad_contacts" rows="3" class="large-text"><?php
-                                        echo esc_textarea($edit_ad['contacts'] ?? '');
-                                    ?></textarea>
-                                </td>
-                            </tr>
-
-                            <tr>
-                                <th scope="row">Регіон (regionId)</th>
-                                <td>
-                                    <input type="text" name="ad_region" class="regular-text"
-                                        placeholder="kyiv"
-                                        value="<?php echo esc_attr($edit_ad['region'] ?? ''); ?>">
-                                </td>
-                            </tr>
-
-                            <tr>
-                                <th scope="row">Група</th>
-                                <td>
-                                    <input type="text" name="ad_group" class="regular-text"
-                                        placeholder="3.1"
-                                        value="<?php echo esc_attr($edit_ad['group'] ?? ''); ?>">
-                                </td>
-                            </tr>
-
-                            <tr>
-                                <th scope="row">HTML реклами</th>
-                                <td>
-                                    <textarea name="ad_html" rows="5" class="large-text" required><?php
-                                        echo esc_textarea($edit_ad['html'] ?? '');
-                                    ?></textarea>
-                                </td>
-                            </tr>
-
-                            <tr>
-                                <th scope="row">Вартість</th>
-                                <td>
-                                    <input type="text" name="ad_cost" class="regular-text"
-                                        value="<?php echo esc_attr($edit_ad['cost'] ?? ''); ?>">
-                                </td>
-                            </tr>
-
-                            <tr>
-                                <th scope="row">Період показу</th>
-                                <td>
-                                    <input type="date" name="ad_period_start"
-                                        value="<?php echo esc_attr($edit_ad['period_start'] ?? ''); ?>">
-                                    &mdash;
-                                    <input type="date" name="ad_period_end"
-                                        value="<?php echo esc_attr($edit_ad['period_end'] ?? ''); ?>">
-                                </td>
-                            </tr>
-
-                            <tr>
-                                <th scope="row">Оплата</th>
-                                <td>
-                                    <textarea name="ad_payment_info" rows="2" class="large-text"><?php
-                                        echo esc_textarea($edit_ad['payment_info'] ?? '');
-                                    ?></textarea>
-                                </td>
-                            </tr>
-                        </table>
-
-                        <?php submit_button($edit_ad ? 'Зберегти зміни' : 'Додати клієнта', 'primary', 'ua_save_ad'); ?>
-
-                        <?php if ($edit_ad) : ?>
-                            <a href="<?php echo esc_url(admin_url('admin.php?page=ua-light-alert')); ?>" class="button">
-                                Скасувати
-                            </a>
-                        <?php endif; ?>
-                    </form>
-                </div>
-
-                <div style="flex:2;min-width:320px;">
-                    <h2>База клієнтів та статистика</h2>
-
-                    <?php if (empty($ads)) : ?>
-                        <p>Ще немає клієнтів.</p>
-                    <?php else : ?>
-                        <table class="wp-list-table widefat fixed striped">
-                            <thead>
-                                <tr>
-                                    <th>Назва</th>
-                                    <th>Контакти</th>
-                                    <th>Умови</th>
-                                    <th>Статистика</th>
-                                    <th>Дії</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                <?php foreach ($ads as $i => $ad) : ?>
-                                    <tr>
-                                        <td>
-                                            <strong><?php echo esc_html($ad['name'] ?? ''); ?></strong><br>
-                                            <small><?php echo esc_html($ad['email'] ?? ''); ?></small>
-                                        </td>
-                                        <td>
-                                            <?php echo nl2br(esc_html($ad['contacts'] ?? '')); ?>
-                                        </td>
-                                        <td>
-                                            <b>Регіон:</b> <?php echo esc_html($ad['region'] ?: 'Усі'); ?><br>
-                                            <b>Група:</b> <?php echo esc_html($ad['group'] ?: 'Усі'); ?><br>
-                                            <b>Вартість:</b> <?php echo esc_html($ad['cost'] ?? ''); ?><br>
-                                            <b>Період:</b>
-                                            <?php echo esc_html($ad['period_start'] ?? ''); ?> —
-                                            <?php echo esc_html($ad['period_end'] ?? ''); ?>
-                                        </td>
-                                        <td>
-                                            👁 Показів: <b><?php echo absint($ad['impressions'] ?? 0); ?></b><br>
-                                            🖱 Кліків: <b><?php echo absint($ad['clicks'] ?? 0); ?></b>
-                                        </td>
-                                        <td>
-                                            <a href="<?php echo esc_url(admin_url('admin.php?page=ua-light-alert&edit_ad=' . $i)); ?>">
-                                                Редагувати
-                                            </a>
-                                            |
-                                            <a
-                                                href="<?php echo esc_url(wp_nonce_url(
-                                                    add_query_arg(
-                                                        ['delete_ad' => $i],
-                                                        admin_url('admin.php?page=ua-light-alert')
-                                                    ),
-                                                    'ua_delete_ad'
-                                                )); ?>"
-                                                onclick="return confirm('Видалити рекламодавця?')"
-                                                style="color:red;"
-                                            >Видалити</a>
-                                        </td>
-                                    </tr>
-                                <?php endforeach; ?>
-                            </tbody>
-                        </table>
-                    <?php endif; ?>
-                </div>
-            </div>
         </div>
         <?php
     }
@@ -1342,25 +1358,28 @@ JS;
                     Показати графік та увімкнути сповіщення
                 </button>
 
-                <div id="ua-pwa-install-wrap" class="ua-pwa-install-wrap">
-                    <button type="button" id="ua-pwa-install" class="ua-pwa-install" aria-label="Створити іконку на головному екрані">
+                <?php
+                $mobile_settings = UA_Light_Alert_Mobile_API::get_mobile_settings();
+                $install_app_url = UA_Light_Alert_Mobile_API::get_effective_app_install_url();
+                $has_play_store = !empty($mobile_settings['play_store_url']);
+                ?>
+                <div id="ua-apk-download-wrap" class="ua-apk-download-wrap">
+                    <a id="ua-app-install-link" href="<?php echo esc_url($install_app_url); ?>" class="ua-apk-download-btn" aria-label="Встановити додаток">
                         <span class="ua-pwa-install-icon" aria-hidden="true">📲</span>
-                        Створити іконку (встановити як додаток)
+                        Встановити додаток
+                    </a>
+                    <?php if (!$has_play_store) : ?>
+                        <p class="ua-apk-note">Після натискання підтвердіть завантаження та натисніть «Відкрити» → «Установити».</p>
+                    <?php endif; ?>
+                </div>
+
+                <div id="ua-pwa-install-wrap" class="ua-pwa-install-wrap">
+                    <button type="button" id="ua-pwa-install" class="ua-pwa-install" aria-label="Дивитись на сайті без встановлення додатка">
+                        <span aria-hidden="true">🌐</span>
+                        Дивитись на сайті без встановлення додатка
                     </button>
                     <div id="ua-pwa-install-help" class="ua-pwa-install-help" role="status" aria-live="polite" hidden></div>
                 </div>
-
-                <?php
-                $mobile_settings = UA_Light_Alert_Mobile_API::get_mobile_settings();
-                if (!empty($mobile_settings['apk_download_url'])) :
-                ?>
-                    <div id="ua-apk-download-wrap" class="ua-apk-download-wrap">
-                        <a href="<?php echo esc_url($mobile_settings['apk_download_url']); ?>" class="ua-apk-download-btn" download target="_blank" rel="noopener">
-                            <span aria-hidden="true">🤖</span>
-                            Окремий Android-додаток (.apk)
-                        </a>
-                    </div>
-                <?php endif; ?>
 
                 <div class="ua-share-wrap" aria-label="Поділитися сторінкою">
                     <div class="ua-share-title">Поділитися графіком:</div>
@@ -1407,15 +1426,16 @@ JS;
                 color: #1c1917;
             }
             .ua-light-widget * { box-sizing: border-box; }
-            .ua-pwa-install-wrap { margin: 14px 0 4px; }
+            .ua-apk-download-wrap { margin: 14px 0 6px; max-width: 420px; }
+            .ua-pwa-install-wrap { margin: 6px 0 4px; max-width: 420px; }
             .ua-pwa-install-wrap[hidden],
             .ua-apk-download-wrap[hidden],
             .ua-light-widget .ua-pwa-install[hidden] { display: none !important; }
-            @media (display-mode: standalone) {
+            @media (display-mode: standalone), (display-mode: minimal-ui), (display-mode: fullscreen), (display-mode: window-controls-overlay) {
                 .ua-pwa-install-wrap,
                 .ua-apk-download-wrap { display: none !important; }
             }
-            .ua-light-widget .ua-pwa-install {
+            .ua-apk-download-btn {
                 display: inline-flex;
                 align-items: center;
                 justify-content: center;
@@ -1427,35 +1447,55 @@ JS;
                 border: 0;
                 border-radius: 8px;
                 background: #ff6b00;
-                color: #fff;
+                color: #fff !important;
                 font-size: 16px;
                 font-weight: 700;
-                cursor: pointer;
+                text-decoration: none !important;
                 text-align: center;
+                cursor: pointer;
             }
-            .ua-light-widget .ua-pwa-install:hover { background: #e85f00; }
-            .ua-light-widget .ua-pwa-install:focus-visible { outline: 3px solid #222; outline-offset: 3px; }
-            .ua-pwa-install-icon { font-size: 20px; line-height: 1; }
-            .ua-apk-download-wrap { margin: 8px 0 4px; }
-            .ua-apk-download-btn {
+            .ua-apk-download-btn:hover { background: #e85f00; }
+            .ua-apk-download-btn:focus-visible { outline: 3px solid #222; outline-offset: 3px; }
+            .ua-apk-note {
+                margin: 5px 0 0;
+                font-size: 12px;
+                line-height: 1.4;
+                color: #555;
+            }
+            .ua-light-widget .ua-pwa-install {
                 display: inline-flex;
                 align-items: center;
                 justify-content: center;
                 gap: 8px;
                 width: 100%;
                 max-width: 420px;
-                min-height: 44px;
-                padding: 10px 16px;
-                border: 1px solid #222;
+                min-height: 42px;
+                padding: 9px 14px;
+                border: 1px solid #d4d4d8;
                 border-radius: 8px;
-                background: #222;
-                color: #fff !important;
+                background: #fff;
+                color: #222;
                 font-size: 14px;
                 font-weight: 600;
-                text-decoration: none !important;
+                cursor: pointer;
                 text-align: center;
             }
-            .ua-apk-download-btn:hover { background: #383838; }
+            .ua-light-widget .ua-pwa-install:hover { background: #f5f5f5; }
+            .ua-light-widget .ua-pwa-install:focus-visible { outline: 3px solid #222; outline-offset: 3px; }
+            .ua-pwa-install-icon { font-size: 20px; line-height: 1; }
+            .ua-pwa-chrome-btn {
+                display: inline-flex;
+                align-items: center;
+                justify-content: center;
+                margin-top: 8px;
+                padding: 8px 14px;
+                border-radius: 6px;
+                background: #ff6b00;
+                color: #fff !important;
+                font-size: 13px;
+                font-weight: 700;
+                text-decoration: none !important;
+            }
             .ua-share-wrap {
                 margin: 12px 0 4px;
                 padding: 10px 12px;
@@ -1690,6 +1730,7 @@ JS;
             var vapidPublicKey = <?php echo wp_json_encode($push_public_key); ?>;
             var pushSubscribeUrl = <?php echo wp_json_encode($push_subscribe_url); ?>;
             var installWrap = document.getElementById('ua-pwa-install-wrap');
+            var playStoreWrap = document.getElementById('ua-play-store-wrap');
             var apkWrap = document.getElementById('ua-apk-download-wrap');
             var installButton = document.getElementById('ua-pwa-install');
             var installHelp = document.getElementById('ua-pwa-install-help');
@@ -1698,6 +1739,7 @@ JS;
 
             function isPwaInstalled() {
                 if (window.navigator.standalone === true) return true;
+                if (document.referrer && document.referrer.indexOf('android-app://') === 0) return true;
                 if (!window.matchMedia) return false;
                 return ['standalone', 'window-controls-overlay', 'minimal-ui', 'fullscreen'].some(function(mode) {
                     return window.matchMedia('(display-mode: ' + mode + ')').matches;
@@ -1725,6 +1767,7 @@ JS;
             function syncStandaloneVisibility() {
                 if (isPwaInstalled()) {
                     if (installWrap) installWrap.hidden = true;
+                    if (playStoreWrap) playStoreWrap.hidden = true;
                     if (apkWrap) apkWrap.hidden = true;
                 }
             }
@@ -1743,41 +1786,55 @@ JS;
                 });
             }
 
-            function showInstallHelp(message, variant) {
+            function showInstallHelp(message, variant, showChromeOpenBtn) {
                 if (!installHelp) return;
                 installHelp.textContent = message;
+                if (showChromeOpenBtn) {
+                    var br = document.createElement('br');
+                    var chromeLink = document.createElement('a');
+                    chromeLink.className = 'ua-pwa-chrome-btn';
+                    chromeLink.textContent = 'Відкрити в Google Chrome для встановлення';
+                    chromeLink.href = 'intent://' + window.location.host + window.location.pathname + window.location.search + '#Intent;scheme=https;package=com.android.chrome;end';
+                    installHelp.appendChild(br);
+                    installHelp.appendChild(chromeLink);
+                }
                 installHelp.className = 'ua-pwa-install-help' + (variant ? ' is-' + variant : '');
                 installHelp.hidden = false;
+            }
+
+            function isAndroidInAppBrowser() {
+                var ua = window.navigator.userAgent || '';
+                return /android/i.test(ua) && /FBAN|FBAV|Instagram|Telegram|Viber|WhatsApp|Line\/|Twitter|TikTok|; wv\)/i.test(ua);
             }
 
             function getManualInstallMessage() {
                 var ua = window.navigator.userAgent || '';
                 var isInApp = /FBAN|FBAV|Instagram|Telegram|Viber|WhatsApp|Line\/|Twitter|TikTok|; wv\)/i.test(ua);
                 if (isInApp) {
-                    return 'Ви відкрили сторінку у вбудованому браузері. Натисніть меню (⋮ або ⋯) → «Відкрити в Chrome» або «Відкрити в Safari», а потім натисніть «Створити іконку».';
+                    return 'Ви відкрили сторінку у вбудованому браузері (Telegram / Viber / Facebook). Натисніть кнопку нижче або меню ⋮ → «Відкрити в Chrome», і додаток встановиться в 1 клік без файлів.';
                 }
                 var isIos = /iphone|ipad|ipod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
                 if (isIos) {
                     if (/CriOS|FxiOS|EdgiOS/i.test(ua)) {
-                        return 'На iPhone/iPad натисніть «Поділитися» (значок зі стрілкою вгору біля адресного рядка) → «На початковий екран» → «Додати» (або відкрийте сторінку в Safari).';
+                        return 'На iPhone/iPad натисніть «Поділитися» (стрілка вгору біля адресного рядка) → «На початковий екран» → «Додати» (або відкрийте сторінку в Safari).';
                     }
-                    return 'Щоб створити іконку на iPhone/iPad: натисніть «Поділитися» (квадрат зі стрілкою вгору в Safari) → «На початковий екран» → «Додати».';
+                    return 'Щоб встановити на iPhone/iPad: натисніть «Поділитися» (квадрат зі стрілкою вгору в Safari) → «На початковий екран» → «Додати».';
                 }
                 var isAndroid = /android/i.test(ua);
                 if (isAndroid) {
                     if (/firefox|fxios/i.test(ua)) {
                         return 'У Firefox на Android натисніть меню ⋮ → «Встановити» (або «Додати на головний екран»).';
                     }
-                    return 'Натисніть меню ⋮ у правому верхньому куті браузера → «Додати на головний екран» → «Встановити» (якщо там відображається «Відкрити застосунок» — іконка вже є).';
+                    return 'Натисніть меню ⋮ у правому верхньому куті браузера → «Додати на головний екран» → «Встановити» (якщо там відображається «Відкрити застосунок» — додаток уже встановлено).';
                 }
                 var isSafariMac = /safari/i.test(ua) && !/chrome|chromium|crios|edg|opr|opera/i.test(ua);
                 if (isSafariMac) {
                     return 'У Safari натисніть у верхньому меню «Файл» → «Додати в Dock» (або кнопку «Поділитися» → «Додати в Dock»).';
                 }
                 if (/firefox/i.test(ua)) {
-                    return 'Firefox на комп’ютері не підтримує автоматичне створення ярликів сайтів. Відкрийте цю сторінку в Google Chrome або Microsoft Edge та натисніть «Створити іконку».';
+                    return 'Firefox на комп’ютері не підтримує автоматичне встановлення веб-додатків. Відкрийте цю сторінку в Google Chrome або Microsoft Edge та натисніть «Встановити додаток на телефон».';
                 }
-                return 'Натисніть значок встановлення у правому краю адресного рядка браузера або відкрийте меню ⋮ → «Зберегти й поділитися» → «Встановити сторінку як додаток». Якщо у меню вказано «Відкрити в…» — іконка вже створена.';
+                return 'Натисніть значок встановлення у правому краю адресного рядка браузера або відкрийте меню ⋮ → «Зберегти й поділитися» → «Встановити сторінку як додаток».';
             }
 
             function triggerNativeInstallPrompt(promptEvent) {
@@ -1862,6 +1919,7 @@ JS;
             });
 
             if (installButton) {
+                var defaultInstallHtml = installButton.innerHTML;
                 installButton.addEventListener('click', function() {
                     if (isPwaInstalled()) {
                         writeInstalledFlag(true);
@@ -1875,33 +1933,24 @@ JS;
                         return;
                     }
 
-                    installButton.disabled = true;
-                    waitForInstallPrompt(2000).then(function(readyPrompt) {
-                        installButton.disabled = false;
-                        if (readyPrompt) {
-                            triggerNativeInstallPrompt(readyPrompt);
-                            return;
-                        }
-                        return checkRelatedInstalledApps().then(function(installedRelated) {
-                            if (installedRelated) {
-                                writeInstalledFlag(true);
-                                showInstallHelp('✔ Іконка «Графік світла» вже є на вашому пристрої. Якщо ви її видалили, натисніть меню браузера ⋮ → «Додати на головний екран» / «Встановити застосунок».', 'info');
-                                return;
-                            }
-                            if (readInstalledFlag()) {
-                                showInstallHelp('✔ Іконка «Графік світла» вже була створена на цьому пристрої. Якщо ви видалили її раніше — натисніть значок встановлення в правому краю адресного рядка або меню ⋮ → «Встановити».', 'info');
-                                return;
-                            }
-                            showInstallHelp(getManualInstallMessage(), '');
-                        });
-                    });
+                    if (isAndroidInAppBrowser()) {
+                        showInstallHelp(getManualInstallMessage(), '', true);
+                        return;
+                    }
+
+                    if (regionSelect) {
+                        regionSelect.scrollIntoView({behavior: 'smooth', block: 'center'});
+                        regionSelect.focus();
+                    }
+                    showInstallHelp('Ви можете дивитися графік і ввімкнути сповіщення прямо тут на сайті, або закріпити веб-версію (PWA) на екран через меню браузера ⋮.', 'info');
                 });
             }
 
             (function setupShareButtons() {
-                var shareUrl = (window.location.href || <?php echo wp_json_encode(get_permalink() ?: home_url('/svitlo/')); ?>).split('#')[0];
-                var shareTitle = 'Графік відключень світла та сповіщення';
-                var shareText = 'Графік відключень електроенергії та сповіщення про зміни:';
+                var shareUrl = (<?php echo wp_json_encode(self::get_effective_share_config()['url']); ?> || window.location.href).split('#')[0];
+                var shareTitle = <?php echo wp_json_encode(self::get_effective_share_config()['title']); ?> || 'Графік відключень світла та звукові сповіщення';
+                var shareText = <?php echo wp_json_encode(self::get_effective_share_config()['description']); ?> || 'Актуальний графік відключень електроенергії, зворотний таймер та голосові й звукові сповіщення про зміни.';
+                var fullShareText = shareTitle + ' — ' + shareText;
                 var fbBtn = document.getElementById('ua-share-fb');
                 var tgBtn = document.getElementById('ua-share-tg');
                 var viberBtn = document.getElementById('ua-share-viber');
@@ -1913,13 +1962,13 @@ JS;
                     fbBtn.href = 'https://www.facebook.com/sharer/sharer.php?u=' + encodeURIComponent(shareUrl);
                 }
                 if (tgBtn) {
-                    tgBtn.href = 'https://t.me/share/url?url=' + encodeURIComponent(shareUrl) + '&text=' + encodeURIComponent(shareText);
+                    tgBtn.href = 'https://t.me/share/url?url=' + encodeURIComponent(shareUrl) + '&text=' + encodeURIComponent(fullShareText);
                 }
                 if (viberBtn) {
-                    viberBtn.href = 'viber://forward?text=' + encodeURIComponent(shareText + ' ' + shareUrl);
+                    viberBtn.href = 'viber://forward?text=' + encodeURIComponent(fullShareText + '\n' + shareUrl);
                 }
                 if (emailBtn) {
-                    emailBtn.href = 'mailto:?subject=' + encodeURIComponent(shareTitle) + '&body=' + encodeURIComponent(shareText + '\n' + shareUrl);
+                    emailBtn.href = 'mailto:?subject=' + encodeURIComponent(shareTitle) + '&body=' + encodeURIComponent(fullShareText + '\n' + shareUrl);
                 }
                 if (copyBtn) {
                     copyBtn.addEventListener('click', function() {
@@ -1992,6 +2041,59 @@ JS;
                 return data.fact.data[latestKey] || null;
             }
 
+            var scheduleProxyBaseUrl = <?php echo wp_json_encode(rest_url('ua-light-alert/v1/schedule')); ?>;
+            var regionScheduleUrls = {
+                'kyiv': ['https://raw.githubusercontent.com/uapowerguardkit/outage-data-ua/main/data/kyiv.json'],
+                'kyiv-region': ['https://raw.githubusercontent.com/uapowerguardkit/outage-data-ua/main/data/kyiv-region.json'],
+                'odesa': ['https://raw.githubusercontent.com/uapowerguardkit/outage-data-ua/main/data/odesa.json'],
+                'dnipro': ['https://raw.githubusercontent.com/uapowerguardkit/outage-data-ua/main/data/dnipro.json'],
+                'lviv': [
+                    'https://raw.githubusercontent.com/yaroslav2901/OE_OUTAGE_DATA/main/data/Lvivoblenerho.json',
+                    'https://raw.githubusercontent.com/uapowerguardkit/outage-data-ua/main/data/lviv.json'
+                ],
+                'kharkiv': [
+                    'https://raw.githubusercontent.com/yaroslav2901/OE_OUTAGE_DATA/main/data/Kharkivoblenerho.json',
+                    'https://raw.githubusercontent.com/uapowerguardkit/outage-data-ua/main/data/kharkiv.json'
+                ]
+            };
+
+            function getRegionScheduleUrls(region) {
+                var list = (regionScheduleUrls[region] || [
+                    'https://raw.githubusercontent.com/uapowerguardkit/outage-data-ua/main/data/' + encodeURIComponent(region) + '.json'
+                ]).slice();
+                if (scheduleProxyBaseUrl) {
+                    var sep = scheduleProxyBaseUrl.indexOf('?') === -1 ? '?' : '&';
+                    list.push(scheduleProxyBaseUrl + sep + 'region=' + encodeURIComponent(region));
+                }
+                return list;
+            }
+
+            function fetchRegionSchedule(region) {
+                var urls = getRegionScheduleUrls(region);
+                function tryAt(index) {
+                    if (index >= urls.length) {
+                        return Promise.reject(new Error('Не вдалося отримати графік'));
+                    }
+                    return fetch(urls[index], {cache: 'no-store'})
+                        .then(function(response) {
+                            if (!response.ok) {
+                                throw new Error('HTTP ' + response.status);
+                            }
+                            return response.json();
+                        })
+                        .then(function(data) {
+                            if (!getLatestData(data)) {
+                                throw new Error('У файлі немає даних про групи');
+                            }
+                            return data;
+                        })
+                        .catch(function() {
+                            return tryAt(index + 1);
+                        });
+                }
+                return tryAt(0);
+            }
+
             function loadRegion(region, preferredGroup) {
                 currentData = null;
                 currentGroupData = null;
@@ -2016,16 +2118,7 @@ JS;
                     return;
                 }
 
-                var url = 'https://raw.githubusercontent.com/Baskerville42/outage-data-ua/main/data/'
-                    + encodeURIComponent(region) + '.json';
-
-                fetch(url, {cache: 'no-store'})
-                    .then(function(response) {
-                        if (!response.ok) {
-                            throw new Error('Не вдалося отримати графік');
-                        }
-                        return response.json();
-                    })
+                fetchRegionSchedule(region)
                     .then(function(data) {
                         currentData = data;
 
@@ -2509,16 +2602,7 @@ JS;
                     return;
                 }
 
-                var url = 'https://raw.githubusercontent.com/Baskerville42/outage-data-ua/main/data/'
-                    + encodeURIComponent(activeRegion) + '.json';
-
-                fetch(url, {cache: 'no-store'})
-                    .then(function(response) {
-                        if (!response.ok) {
-                            throw new Error('Помилка оновлення');
-                        }
-                        return response.json();
-                    })
+                fetchRegionSchedule(activeRegion)
                     .then(function(data) {
                         currentData = data;
                         var groups = getLatestData(data);
@@ -2550,7 +2634,9 @@ JS;
                     if (html.indexOf('ua-ad-item') !== -1) {
                         adSlot.innerHTML = html;
                         adSlot.style.display = 'block';
-                        trackAd('impression', region, group);
+                        var firstAd = adSlot.querySelector('.ua-ad-item');
+                        var blockId = firstAd ? (firstAd.getAttribute('data-block-id') || '0') : '0';
+                        trackAd('impression', region, group, blockId);
                     } else {
                         adSlot.innerHTML = '';
                         adSlot.style.display = 'none';
@@ -2566,17 +2652,20 @@ JS;
                 adSlot.addEventListener('click', function(e) {
                     var link = e.target && e.target.closest ? e.target.closest('a') : null;
                     if (link) {
-                        trackAd('click', activeRegion || '', activeGroup || '');
+                        var item = e.target.closest ? e.target.closest('.ua-ad-item') : null;
+                        var blockId = item ? (item.getAttribute('data-block-id') || '0') : '0';
+                        trackAd('click', activeRegion || '', activeGroup || '', blockId);
                     }
                 });
             }
 
-            function trackAd(type, region, group) {
+            function trackAd(type, region, group, blockId) {
                 var body = new URLSearchParams();
                 body.append('action', 'ua_track_ad');
                 body.append('type', type);
                 body.append('region', region);
                 body.append('group', group);
+                body.append('block_id', blockId || '0');
                 body.append('_ajax_nonce', ajaxNonce);
 
                 fetch(ajaxUrl, {
@@ -2586,12 +2675,12 @@ JS;
                 }).catch(function() {});
             }
 
-            window.uaLightTrackClick = function(region, group) {
-                trackAd('click', region, group);
+            window.uaLightTrackClick = function(region, group, blockId) {
+                trackAd('click', region, group, blockId || '0');
             };
 
             // Register the worker as soon as the schedule page loads, so the browser can
-            // evaluate PWA installability before the visitor presses the install button.
+            // evaluate PWA installability before the visitor presses the web-app button.
             registerPwaServiceWorker();
             loadAds('', '');
             readSelection();
@@ -2603,80 +2692,36 @@ JS;
     }
 
     /* ---------------------------------------------------------
-     * AJAX: AD STATISTICS
+     * AJAX: AD STATISTICS (via UA Project Manager)
      * ------------------------------------------------------ */
 
     public function track_ad_click() {
-        $type = sanitize_text_field(wp_unslash($_POST['type'] ?? ''));
+        $type = sanitize_key(wp_unslash($_POST['type'] ?? ''));
         $region = sanitize_text_field(wp_unslash($_POST['region'] ?? ''));
         $group = sanitize_text_field(wp_unslash($_POST['group'] ?? ''));
+        $block_id = absint($_POST['block_id'] ?? 0);
 
-        $ads = get_option($this->option_key, []);
-        if (!is_array($ads)) {
-            $ads = [];
-        }
-
-        foreach ($ads as $i => $ad) {
-            if (!empty($ad['region']) && $ad['region'] !== $region) {
-                continue;
-            }
-
-            if (!empty($ad['group']) && $ad['group'] !== $group) {
-                continue;
-            }
-
-            if ($type === 'impression') {
-                $ads[$i]['impressions'] = absint($ad['impressions'] ?? 0) + 1;
-            } elseif ($type === 'click') {
-                $ads[$i]['clicks'] = absint($ad['clicks'] ?? 0) + 1;
-            }
-        }
-
-        update_option($this->option_key, $ads);
+        UA_Light_Alert_Mobile_API::track_uapm_ad_event($type, $region, $group, $block_id);
         wp_die();
     }
 }
 
 /* -------------------------------------------------------------
- * AJAX: GET ADVERTISEMENTS
+ * AJAX: GET ADVERTISEMENTS (via UA Project Manager)
  * ---------------------------------------------------------- */
 
 function ua_light_get_ads() {
-    $region = sanitize_text_field(wp_unslash($_POST['region'] ?? ''));
-    $group = sanitize_text_field(wp_unslash($_POST['group'] ?? ''));
-
-    $ads = get_option('ua_light_ads', []);
-    if (!is_array($ads)) {
-        $ads = [];
-    }
-
-    $today = current_time('Y-m-d');
+    $items = UA_Light_Alert_Mobile_API::get_uapm_ad_items();
     $output = '';
 
-    foreach ($ads as $ad) {
-        if (!empty($ad['region']) && $ad['region'] !== $region) {
+    foreach ($items as $ad) {
+        if (empty($ad['html'])) {
             continue;
         }
-
-        if (!empty($ad['group']) && $ad['group'] !== $group) {
-            continue;
-        }
-
-        if (!empty($ad['period_start']) && $today < $ad['period_start']) {
-            continue;
-        }
-
-        if (!empty($ad['period_end']) && $today > $ad['period_end']) {
-            continue;
-        }
-
-        $output .= '<div class="ua-ad-item" style="border:1px solid #ddd;padding:10px;margin-bottom:10px;">';
-        $output .= wp_kses_post($ad['html'] ?? '');
+        $block_id = absint($ad['block_id'] ?? 0);
+        $output .= '<div class="ua-ad-item" data-block-id="' . esc_attr((string) $block_id) . '" style="border:1px solid #ddd;padding:10px;margin-bottom:10px;">';
+        $output .= $ad['html'];
         $output .= '</div>';
-    }
-
-    if (!$output) {
-        $output = '<p><em>Реклами для цього запиту немає.</em></p>';
     }
 
     echo $output;
@@ -3032,7 +3077,7 @@ final class UA_Light_Alert_GitHub_Updater {
             'requires' => '5.8',
             'requires_php' => '7.4',
             'sections' => [
-                'description' => 'Графіки відключень, рекламодавці та звукові сповіщення про зміни електропостачання.',
+                'description' => 'Графіки відключень та звукові сповіщення про зміни електропостачання (реклама і монетизація через UA Project Manager).',
                 'changelog' => !empty($release['body']) ? nl2br(esc_html($release['body'])) : 'Інформація про зміни доступна в GitHub Releases.',
             ],
         ];

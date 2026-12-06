@@ -335,9 +335,15 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showShareChooser() {
-        val shareUrl = siteConfig.scheduleUrl.ifBlank { "https://uaserver.pp.ua/svitlo/" }
-        val shareTitle = "Графік відключень світла та сповіщення"
-        val shareText = "Дивіться актуальний графік відключень і встановіть сповіщення: $shareUrl"
+        val shareUrl = siteConfig.share.url
+            .ifBlank { siteConfig.scheduleUrl }
+            .ifBlank { "https://uaserver.pp.ua/svitlo/" }
+        val shareTitle = siteConfig.share.title
+            .ifBlank { "Графік відключень світла та звукові сповіщення" }
+        val shareDesc = siteConfig.share.description
+            .ifBlank { "Актуальний графік відключень електроенергії, зворотний таймер та голосові й звукові сповіщення про зміни." }
+        val shareMessage = "$shareTitle — $shareDesc"
+        val shareFullText = "$shareMessage\n$shareUrl"
 
         val options = arrayOf(
             "Telegram",
@@ -349,48 +355,48 @@ class MainActivity : AppCompatActivity() {
         )
 
         MaterialAlertDialogBuilder(this)
-            .setTitle("Поділитися сторінкою сайту")
+            .setTitle("Поділитися")
             .setItems(options) { _, which ->
                 when (which) {
                     0 -> {
-                        val tgUrl = "https://t.me/share/url?url=${Uri.encode(shareUrl)}&text=${Uri.encode("Графік відключень світла та сповіщення:")}"
-                        openShareUri(tgUrl, shareText)
+                        val tgUrl = "https://t.me/share/url?url=${Uri.encode(shareUrl)}&text=${Uri.encode(shareMessage)}"
+                        openShareUri(tgUrl, shareTitle, shareFullText)
                     }
                     1 -> {
-                        val viberUrl = "viber://forward?text=${Uri.encode(shareText)}"
-                        openShareUri(viberUrl, shareText)
+                        val viberUrl = "viber://forward?text=${Uri.encode(shareFullText)}"
+                        openShareUri(viberUrl, shareTitle, shareFullText)
                     }
                     2 -> {
                         val fbUrl = "https://www.facebook.com/sharer/sharer.php?u=${Uri.encode(shareUrl)}"
-                        openShareUri(fbUrl, shareText)
+                        openShareUri(fbUrl, shareTitle, shareFullText)
                     }
                     3 -> {
                         val mailUri = Uri.parse(
-                            "mailto:?subject=${Uri.encode(shareTitle)}&body=${Uri.encode(shareText)}"
+                            "mailto:?subject=${Uri.encode(shareTitle)}&body=${Uri.encode(shareFullText)}"
                         )
                         try {
                             startActivity(Intent(Intent.ACTION_SENDTO, mailUri))
                         } catch (_: Exception) {
-                            openSystemShare(shareTitle, shareText)
+                            openSystemShare(shareTitle, shareFullText)
                         }
                     }
                     4 -> {
                         val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-                        clipboard.setPrimaryClip(ClipData.newPlainText("UA Light Alert", shareUrl))
+                        clipboard.setPrimaryClip(ClipData.newPlainText(shareTitle, shareUrl))
                         Toast.makeText(this, "Посилання скопійовано: $shareUrl", Toast.LENGTH_SHORT).show()
                     }
-                    else -> openSystemShare(shareTitle, shareText)
+                    else -> openSystemShare(shareTitle, shareFullText)
                 }
             }
             .setNegativeButton("Закрити", null)
             .show()
     }
 
-    private fun openShareUri(url: String, fallbackShareText: String) {
+    private fun openShareUri(url: String, fallbackSubject: String, fallbackShareText: String) {
         try {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
         } catch (_: Exception) {
-            openSystemShare("Графік відключень світла", fallbackShareText)
+            openSystemShare(fallbackSubject, fallbackShareText)
         }
     }
 
@@ -520,7 +526,7 @@ class MainActivity : AppCompatActivity() {
 
                 val clickListener = View.OnClickListener {
                     if (ad.primaryUrl.isNotBlank()) {
-                        executor.execute { api.trackAd("click", region, group) }
+                        executor.execute { api.trackAd("click", region, group, ad.blockId) }
                         startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(ad.primaryUrl)))
                     }
                 }
@@ -528,10 +534,10 @@ class MainActivity : AppCompatActivity() {
                 b.btnAdAction.setOnClickListener(clickListener)
                 b.cardAd.setOnClickListener(clickListener)
 
-                val trackKey = "${region}_${group}_${ad.imageUrl.hashCode()}_${ad.text.hashCode()}"
+                val trackKey = "${region}_${group}_${ad.blockId}_${ad.imageUrl.hashCode()}_${ad.text.hashCode()}"
                 if (lastTrackedAdKey != trackKey) {
                     lastTrackedAdKey = trackKey
-                    executor.execute { api.trackAd("impression", region, group) }
+                    executor.execute { api.trackAd("impression", region, group, ad.blockId) }
                 }
             }
         }

@@ -300,7 +300,7 @@ class SettingsActivity : AppCompatActivity() {
         b.btnActivateLicense.setOnClickListener {
             val code = b.etLicenseCode.text?.toString()?.trim().orEmpty()
             if (code.isBlank()) {
-                Toast.makeText(this, "Введіть ключ активації.", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Введіть email оплати або ключ ліцензії.", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
             b.btnActivateLicense.isEnabled = false
@@ -377,11 +377,12 @@ class SettingsActivity : AppCompatActivity() {
             }
         }
 
-        if (pro.paymentUrl.isNotBlank() && pro.status != "licensed") {
+        val checkoutUrl = pro.paymentUrl.ifBlank { pro.privatUrl }
+        if (checkoutUrl.isNotBlank() && pro.status != "licensed") {
             b.btnPayPro.visibility = View.VISIBLE
-            b.btnPayPro.text = "Сплатити (${pro.priceLabel})"
+            b.btnPayPro.text = "Оплатити (${pro.priceLabel})"
             b.btnPayPro.setOnClickListener {
-                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(pro.paymentUrl)))
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(checkoutUrl)))
             }
         } else {
             b.btnPayPro.visibility = View.GONE
@@ -406,7 +407,7 @@ class SettingsActivity : AppCompatActivity() {
         if (siteConfig.pro.hasProAccess) return true
         Toast.makeText(
             this,
-            "Тріал завершився. Введіть ключ активації або користуйтесь стандартними сповіщеннями додатка.",
+            "Тріал завершився. Оплатіть через РейБокс та введіть ваш email або ключ ліцензії.",
             Toast.LENGTH_LONG
         ).show()
         return false

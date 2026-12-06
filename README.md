@@ -1,43 +1,32 @@
-# UA Light Alert 4.3.0
+# UA Light Alert 4.9.3
 
-WordPress plugin for electricity outage schedules, advertiser management, and advance alerts.
+WordPress plugin and Android companion app for electricity outage schedules, advance alerts, UA Project Manager ad blocks (`uapm-ad-blocks`), and UA Pay Box monetization (`uapm-paybox-services`).
 
 ## Existing functionality preserved
 
-- Shortcode: `[ua_light_schedule]`
+- Shortcode: `[ua_light_schedule]` (and `[grafik_svitla]`)
 - Region and group selection with local-device selection memory
 - Outage schedule table and next-change countdown
-- Advertiser records, targeting, impression and click statistics
+- Advertising managed centrally via UA Project Manager (`uapm-ad-blocks`)
+- Android Pro monetization & billing managed centrally via UA Pay Box (`uapm-paybox-services`)
+- Customizable OpenGraph / social share metadata
 
 ## Configurable advance alerts
 
-In **UA Light Alert → Налаштування сповіщень**:
+In **Графік світла → Налаштування сповіщень**:
 
 - Select an alert lead time of 1, 5, or 10 minutes; the timer triggers at the selected threshold, not at a rounded-up minute.
-- Set a separate MP3 for the upcoming outage and for power restoration.
-- Choose an audio file from the WordPress Media Library (including a file uploaded from a computer or phone), or paste a direct MP3 URL.
-- Preview each configured sound.
+- Set a separate MP3 or live microphone recording for the upcoming outage and for power restoration.
+- Configure Ukrainian TTS speech mode or custom MP3 playback and preview sounds directly in admin.
 
-Existing installations that used the previous single `sound_url` setting retain that sound for both event types until new sounds are selected.
+## PWA & Android App install
 
-## PWA support
-
-The plugin exposes a web app manifest and a root-scoped service worker. After a visitor chooses a region/group and presses **Показати графік та увімкнути сповіщення**, the browser can request notification permission and register the service worker. When an alert is generated while the schedule page is active, the plugin displays a system notification. Clicking that notification focuses the existing app/window or opens the page, which can launch the installed PWA when the platform supports it.
-
-## Browser limitations
-
-Browsers and operating systems do not permit websites to force-launch an installed PWA or force-play an arbitrary MP3 without an active page and user gesture. The PWA is not opened automatically at alert time. Version 4.3.0 includes server-side Web Push delivery, so supported browsers can show system notifications while the schedule page is closed; the operating system controls the notification sound.
+- Primary action button: **Встановити додаток** (APK release URL or Google Play URL).
+- Secondary button: **Дивитись на сайті без встановлення додатка** (web / PWA schedule view).
 
 ## Background push notifications
 
-Version 4.3.0 adds server-side Web Push subscriptions and minute-based schedule checks. A visitor selects a region/group and grants notification permission; the browser stores a push subscription, and the server sends an alert for the selected group even after the schedule page is closed.
-
-Requirements and limitations:
-- HTTPS, browser support for Push API/Service Workers, and notification permission are required.
-- PHP OpenSSL must be enabled on the WordPress host.
-- WordPress WP-Cron schedules checks once per minute. The default WP-Cron runner depends on site traffic; for reliable timing, configure a real server cron to request `wp-cron.php` every minute.
-- When the page is open, the configured event-specific MP3 can play in the page. When the page/app is closed, the operating system controls the push-notification sound. Browsers do not allow a website to force-play an arbitrary MP3 in the background.
-- Existing advertiser records and settings remain in the same WordPress options: `ua_light_ads` and `ua_light_settings`.
+Server-side Web Push subscriptions and minute-based schedule checks keep alerts working reliably, while the native Android app supports AlarmManager exact alarms and WorkManager background sync.
 
 ## Requirements
 
